@@ -28,7 +28,12 @@ ROUTE_CATALOG: tuple[dict[str, str], ...] = (
     {
         "method": "GET",
         "path": "/api/v1/reeling/reconcile",
-        "summary": "Replay SQLite WAL commits and verify exact numerical parity against live state",
+        "summary": "Replay any epoch from checkpoint + window and verify against the exact aggregate",
+    },
+    {
+        "method": "GET",
+        "path": "/api/v1/reeling/archive",
+        "summary": "Inspect retention policy, archive checkpoint, and audit receipts",
     },
     {
         "method": "POST",
@@ -77,6 +82,11 @@ class ReelingHTTPApplication:
                 epoch_param = query.get("epoch_version", [None])[0]
                 epoch_ver = int(epoch_param) if epoch_param is not None else None
                 return int(HTTPStatus.OK), self._pipeline.reconcile_ledger(epoch_version=epoch_ver)
+
+            if upper_method == "GET" and path == "/api/v1/reeling/archive":
+                epoch_param = query.get("epoch_version", [None])[0]
+                epoch_ver = int(epoch_param) if epoch_param is not None else None
+                return int(HTTPStatus.OK), self._pipeline.archive_status(epoch_version=epoch_ver)
 
             if upper_method == "POST" and path == "/api/v1/reeling/ingest":
                 payload = self._decode_json_body(body_bytes)
@@ -136,10 +146,12 @@ class ReelingHTTPApplication:
                 raise ValueError("retract requires commit_key")
             reason = str(payload.get("reason", "late_faulty_position"))
             exp_rev = payload.get("expected_revision")
+            ep_ver = payload.get("epoch_version")
             res = self._pipeline.retract_shard(
                 commit_key=commit_key,
                 reason=reason,
                 expected_revision=None if exp_rev is None else int(exp_rev),
+                epoch_version=None if ep_ver is None else int(ep_ver),
             )
             return int(HTTPStatus.OK), res
 

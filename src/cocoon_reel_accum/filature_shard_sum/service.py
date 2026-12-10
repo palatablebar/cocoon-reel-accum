@@ -41,6 +41,10 @@ class FilatureShardSumService:
         """Look up a recently accumulated shard contribution if still in bounded window."""
         return self._history_map.get(shard_key)
 
+    def retain_only(self, contrib: ShardContribution) -> None:
+        """Record a shard in the bounded history window without folding it into an accumulator."""
+        self._record_bounded(contrib)
+
     def _record_bounded(self, contrib: ShardContribution) -> None:
         if contrib.shard_key in self._history_map:
             return

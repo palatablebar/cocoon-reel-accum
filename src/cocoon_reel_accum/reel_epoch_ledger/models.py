@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Any
+
+from cocoon_reel_accum.filature_shard_sum.models import ShardAccumulator
 
 
 class OptimisticLockError(RuntimeError):
@@ -12,6 +15,10 @@ class OptimisticLockError(RuntimeError):
 
 class EpochStateError(ValueError):
     """Raised when an epoch transition, commit, or retraction violates ledger state."""
+
+
+class RetentionWindowError(EpochStateError):
+    """Raised when a commit has been archived and is outside the retraction window."""
 
 
 @dataclass(frozen=True)
@@ -122,4 +129,127 @@ class LedgerSnapshot:
             "effective_commit_count": self.effective_commit_count,
             "retraction_count": self.retraction_count,
             "recent_commit_keys": list(self.recent_commit_keys),
+        }
+
+
+@dataclass(frozen=True)
+class CheckpointRecord:
+    """Durable replay checkpoint: aggregate of commits archived before the retained window."""
+
+    epoch_version: int
+    through_commit_id: int
+    archived_sha256: str
+    archived_commit_count: int
+    clean_count: int
+    outlier_count: int
+    masked_count: int
+    weight_mass: Decimal
+    grad_tension: Decimal
+    grad_sericin: Decimal
+    grad_bias: Decimal
+    weighted_loss: Decimal
+    checkpoint_digest: str
+    created_at_ms: int
+    retract_window_start_commit_id: int = 0
+
+    def to_accumulator(self) -> ShardAccumulator:
+        """Rebuild the archived aggregate as a ShardAccumulator for incremental replay."""
+        return ShardAccumulator(
+            epoch_version=self.epoch_version,
+            shard_count=self.archived_commit_count,
+            retracted_count=0,
+            clean_count=self.clean_count,
+            outlier_count=self.outlier_count,
+            masked_count=self.masked_count,
+            weight_mass=self.weight_mass,
+            grad_tension=self.grad_tension,
+            grad_sericin=self.grad_sericin,
+            grad_bias=self.grad_bias,
+            weighted_loss=self.weighted_loss,
+        )
+
+
+@dataclass(frozen=True)
+class EpochAggregate:
+    """Persisted exact aggregate of all effective (non-retracted) commits for one epoch."""
+
+    epoch_version: int
+    commit_count: int
+    clean_count: int
+    outlier_count: int
+    masked_count: int
+    weight_mass: Decimal
+    grad_tension: Decimal
+    grad_sericin: Decimal
+    grad_bias: Decimal
+    weighted_loss: Decimal
+
+    def to_accumulator(self) -> ShardAccumulator:
+        """Rebuild the persisted aggregate as a ShardAccumulator."""
+        return ShardAccumulator(
+            epoch_version=self.epoch_version,
+            shard_count=self.commit_count,
+            retracted_count=0,
+            clean_count=self.clean_count,
+            outlier_count=self.outlier_count,
+            masked_count=self.masked_count,
+            weight_mass=self.weight_mass,
+            grad_tension=self.grad_tension,
+            grad_sericin=self.grad_sericin,
+            grad_bias=self.grad_bias,
+            weighted_loss=self.weighted_loss,
+        )
+
+
+@dataclass(frozen=True)
+class RetentionPolicy:
+    """System-adjudicated balance between fast reconciliation and retraction window depth."""
+
+    enabled: bool = True
+    archive_trigger_commits: int = 256
+    retain_last_commits: int = 64
+
+    def __post_init__(self) -> None:
+        if self.archive_trigger_commits <= 0:
+            raise ValueError("archive_trigger_commits must be positive")
+        if self.retain_last_commits <= 0:
+            raise ValueError("retain_last_commits must be positive")
+        if self.archive_trigger_commits <= self.retain_last_commits:
+            raise ValueError("archive_trigger_commits must exceed retain_last_commits")
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize the retention decision inputs for audit."""
+        return {
+            "enabled": self.enabled,
+            "archive_trigger_commits": self.archive_trigger_commits,
+            "retain_last_commits": self.retain_last_commits,
+        }
+
+
+@dataclass(frozen=True)
+class ArchiveReceipt:
+    """Audit evidence emitted whenever archived commit details are compacted into a checkpoint."""
+
+    epoch_version: int
+    archived_commit_count: int
+    retained_commit_count: int
+    archived_sha256: str
+    checkpoint_commit_id: int
+    revision: int
+    retention_policy: RetentionPolicy
+    archive_seq: int
+    retract_window_start_commit_id: int
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize archive receipt for CLI/HTTP audit trail. No detail rows remain."""
+        return {
+            "epoch_version": self.epoch_version,
+            "archived_commit_count": self.archived_commit_count,
+            "retained_commit_count": self.retained_commit_count,
+            "archived_sha256": self.archived_sha256,
+            "checkpoint_commit_id": self.checkpoint_commit_id,
+            "revision": self.revision,
+            "retention_policy": self.retention_policy.to_dict(),
+            "archive_seq": self.archive_seq,
+            "retract_window_start_commit_id": self.retract_window_start_commit_id,
         }
