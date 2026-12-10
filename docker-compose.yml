@@ -1,0 +1,11 @@
+services:
+  app:
+    build: .
+    container_name: cocoon-reel-accum-app
+    ports:
+      - "18451:8000"
+    environment:
+      PYTHONPATH: /app/src
+      PYTHONUNBUFFERED: "1"
+      REEL_LEDGER_DB: /tmp/cocoon_reel_ledger.db
+    restart: unless-stopped
